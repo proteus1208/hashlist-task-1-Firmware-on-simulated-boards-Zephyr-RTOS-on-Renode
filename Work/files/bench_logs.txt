@@ -1,0 +1,15 @@
+Bench notes - nucleo_f767zi starter fw
+CH1 = sw0 (PC13, active-low, so "active" = line low), CH2 = led0 (PB0), CH3 = led2 (PB14)
+
+Test 1: 10 ms spike on CH1
+  500 ms: CH1 active
+  510 ms: CH1 inactive
+  501 ms: CH2 high  (false trigger!)
+  581 ms: CH2 low
+
+Test 2: 6-part burst (30 ms on / 30 ms off)
+  CH1 pulses at 1000, 1060, 1120, 1180, 1240, 1300 ms
+  CH2 only gave 4 pulses (1001, 1101, 1201, 1301 ms) - dropped 2 parts
+
+Test 3: stuck part (CH1 active for 700 ms)
+  CH3 stayed low the whole time, no jam alarm

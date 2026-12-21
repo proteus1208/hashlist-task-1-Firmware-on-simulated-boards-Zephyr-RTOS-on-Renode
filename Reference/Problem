@@ -1,0 +1,112 @@
+# **Firmware on simulated boards: Zephyr RTOS on Renode**
+
+**$300 / successful submission**
+
+
+
+Est. $30–$50 / hour
+
+
+
+Zephyr firmware, built with west, running on a board Renode simulates.
+
+
+
+Tasks where the model writes or fixes Zephyr firmware for a microcontroller, built with west and run on Renode, which simulates the board, its peripherals and time. A grader you write runs the model's firmware on the simulated board and checks what the hardware did.
+
+## **The agent box**
+
+Zephyr v4.4.2, Zephyr SDK 1.0.1, west and Renode 1.17.0, internet off. The model works as the user `engineer` and has 100 steps.
+
+- **Boards:** `nucleo_f767zi`, `stm32f4_disco`, `stm32f072b_disco`, `nrf52840dk/nrf52840` and `cortex_r8_virtual`.
+- `zephyr-renode-run <build-dir>` runs a build and prints its console; `--resc` prints the Renode script, which can be extended with button presses, sensor values and the like.
+- Zephyr's samples are in `/opt/zephyrproject/zephyr/samples`.
+
+## **Handouts**
+
+Upload the project as a .zip and the documents as text files; they arrive read-only in `/app/files/`. Files added under `environment/data/task/` arrive read-only in `/app/data/task/`, except `lab/`, which becomes the hidden test bench. A setup hook (`hooks/setup.sh`) unpacks the project to `/app/<project>`, where the model works.
+
+
+
+Requirements, datasheet extracts and bench logs go in as text. Use a picture only for what text cannot carry, and give its numbers as text as well.
+
+## **A hidden test bench (optional)**
+
+Put it under `environment/data/task/lab/` with an executable `run`. It is installed for a separate user, and the model cannot read it. The model calls `lab-bench <zephyr.elf> [procedure.txt]`: the bench flashes the simulated unit, runs the procedure and shows the unit's console, as a test lab would.
+
+
+
+Use it when the model should test against hardware it cannot inspect, such as a sensor model, a second board or the lab's instruments.
+
+## **What the model hands in**
+
+The project in `/app/<project>`, as it leaves it.
+
+- Tell the model to build only into `build/` at the project's top, or outside the project: any other build folder is sent with the answer, and a project over 50 MB is not sent at all.
+- Say in the prompt which files are graded (for example only `src/`), and grade them with your own copies of the rest.
+
+## **The grader**
+
+You write it, in `verifier/`.
+
+- It builds the handed-in project with west and runs it on Renode under scenarios the model has not seen: the other boards, inputs, timings and faults the requirements cover.
+- It checks what the simulated hardware did: console lines, pin edges, peripheral registers, bus frames and their timing, resets. Renode runs on virtual time, so a run gives the same result every time.
+- `report.py` writes the reward (0.00 to 1.00, the weighted share of checks passed) and every check's pass or fail with what it measured.
+- Every task on this brief is graded inside the locked Zephyr 4.4.2 on Renode grader box (`west`, Zephyr SDK 1.0.1, Renode 1.17.0, `pytest`, 2 CPUs, 4 GiB RAM, 900 s timeout, internet off). All files uploaded in the web builder's `verifier/` panel land flat in `/tests/` (never use nested subfolders). Copy `environment/grader_kit/report.py` and read `environment/grader_kit/README.txt` for the `/out/reward.json`, Zephyr/Renode environment defaults, and the whitelisted `failure_category` contract.
+- Give each `west build` and simulated run a wall-clock limit. Firmware that hangs fails its checks and must not stop the grade.
+
+**Any valid firmware must pass.**
+
+- A check measures what the requirements say, never a match to your code. Other drivers, APIs, thread layouts or Kconfig choices that meet the requirements pass.
+- Every rule the grader holds must be stated in the documents the model reads.
+
+## **What you hand in**
+
+1. `agent/PROMPT.md`: the change request, as a firmware engineer would be handed it. The unit's job, what is wrong or new, the requirements and how they will be checked. Nothing the checks score may be left to guess.
+2. The project and documents (uploaded files), and the hidden bench if you use one.
+3. `references/gold.py`: writes your correct firmware. It scores 1.00.
+4. The grader and `report.py`, in `verifier/`.
+5. At least two wrong answers, as Common mistakes (`naive_a`, `naive_b`, …): the change a competent firmware engineer makes first, and the most likely shortcut. Examples: an interrupt handler that works once but not under bursts; a debounce that misses a short press; a timer that drifts under tickless idle; a bus transfer that collides with another device. Each scores below 1.00 and fails only the checks your note names for it.
+6. A note in `references/steps.md` (the model never sees it):
+   - **Idea:** one sentence: the engineering judgement the result turns on;
+   - **Requirements table:** each requirement, the check that scores it, and the wrong answer that breaks only it, with its score.
+
+## **What makes a good task**
+
+Timing, interrupts, power and peripherals, where the obvious change works on the bench once but not under the conditions the requirements cover: bouncing inputs, short deadlines, bursts, low-power modes, faults. The miss must come from the engineering, not from a detail arranged to trip the model.
+
+
+
+We reject:
+
+- Zephyr samples and tutorial exercises;
+- tasks that are hard only because they are long, or that the model fails only by running out of steps;
+- tasks that turn on a peripheral Renode models wrongly.
+
+## **Known Renode 1.17 behaviours**
+
+Tell your model only what a real bench would show.
+
+- On `stm32f4_disco` Renode does not deliver the button's interrupt; button and LED interrupts work on `nucleo_f767zi`.
+- Idle firmware runs at real time unless the script sets `emulation SetAdvanceImmediately true`.
+- A Monitor error can hang Renode silently unless it runs with `--console`.
+- The STM32F7 I2C model does not NACK, so a sensor that stops answering cannot be simulated there.
+
+## **Checklist**
+
+- The prompt states the unit's job, the change, the requirements and how they are checked, and says the rest is the engineer's.
+- The grader builds the handed-in firmware itself and runs it on scenarios the model has not seen; nothing the model only prints is scored.
+- `gold.py` scores 1.00. Each wrong answer fails only the checks your note names.
+- Firmware written differently from yours that meets the requirements is not failed for being different.
+- A grade gives the same score every time, and one full grade takes under 15 minutes on 2 CPUs.
+- **Use AI widely throughout the entire task development process, including generating concepts, developing engineering ideas, defining requirements, writing firmware, creating reference solutions, implementing common mistakes, developing graders, generating supporting files, debugging, testing, and improving documentation. AI usage is encouraged at every stage to maximize productivity, quality, correctness, and reliability. You must verify all generated content and have the right to submit every file for reuse, including AI training.**
+
+A SOUND result in Verify shows only that your reference scored 1.00 and the wrong answers you supplied scored less. We check the rest from what you hand in.
+
+
+
+This brief uses a pre-created environment: every task on it runs in the same one, with its build settings and files locked. You add your task's own files in its `task/` folder.
+
+
+
+is there any ai usage limitaion?

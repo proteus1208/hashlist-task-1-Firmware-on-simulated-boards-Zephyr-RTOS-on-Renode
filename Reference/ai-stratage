@@ -1,0 +1,326 @@
+To pass this **$300 Zephyr RTOS on Renode task**, your goal is not simply to write working firmware. You must create a complete engineering challenge that an AI model attempts to solve and an automated grader can reliably evaluate.
+
+The best approach is to choose a moderately difficult firmware problem involving **GPIO, debounce, event buffering, and real-time scheduling**. These are easier to validate than complex peripheral simulations while still providing meaningful engineering challenges.
+
+## **1. Choose the right task**
+
+| Task concept                 | Difficulty | Testing complexity | Recommendation  |
+| ---------------------------- | ---------- | ------------------ | --------------- |
+| Button debounce only         | Easy       | Low                | Too simple      |
+| Debounce and event buffering | Medium     | Low–Medium         | Excellent       |
+| UART receive buffer overflow | Medium     | Medium             | Good            |
+| Periodic timer drift         | Medium     | Medium             | Good            |
+| SPI device communication     | Hard       | High               | Moderate        |
+| I2C sensor fault recovery    | Hard       | High               | Avoid initially |
+| Multi-board communication    | Very hard  | Very high          | Avoid initially |
+
+I recommend starting with **a reliable industrial event counter with input debounce and queued output pulses**.
+
+Use the `nucleo_f767zi` board because the brief explicitly confirms support for its button and LED interrupts. The board also provides multiple GPIO-connected LEDs and a user button.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+## **2. Design the engineering problem**
+
+**Project name:** Reliable Production Event Signal Controller
+
+**Board:** `nucleo_f767zi`
+
+**Language:** C
+
+**Framework:** Zephyr RTOS
+
+**Simulator:** Renode
+
+### **Problem architecture**
+
+Imagine a production line where a sensor detects passing items. Every valid detection must produce one output pulse for an external monitoring device.
+
+The existing firmware works with slow, clean inputs but fails when electrical noise occurs or items arrive rapidly.
+
+The engineering challenge is to handle input qualification and output scheduling independently without losing events.
+
+## **3. Define measurable requirements**
+
+Every requirement must be explicitly documented and objectively testable.
+
+| ID | Requirement                                                    | Weight   |
+| -- | -------------------------------------------------------------- | -------- |
+| R1 | Firmware builds and boots with output inactive                 | 10%      |
+| R2 | Reject input glitches shorter than 20 ms                       | 20%      |
+| R3 | Generate exactly one pulse per valid isolated event            | 20%      |
+| R4 | Maintain correct output pulse width and spacing                | 20%      |
+| R5 | Preserve every valid event during bursts of up to eight events | 30%      |
+|    | **Total**                                                      | **100%** |
+
+Suggested timing specifications:
+
+- Input must remain active for at least 20 ms to qualify.
+- Input must remain inactive for 20 ms before accepting another event.
+- An isolated valid event starts its output pulse 20–35 ms after the input becomes continuously active.
+- Output pulse duration: 80 ± 5 ms.
+- Minimum inactive interval between output pulses: 20 ms.
+- When events are pending, the next pulse starts after an inactive interval of 20–25 ms.
+- All accepted events must be processed within 1 second after the final input event, for the specified burst size.
+- No unsolicited output pulses are permitted.
+
+### **Example of input noise**
+
+Short input glitches are ignored. A qualified input produces exactly one output pulse.
+
+## **4. Prepare the submission files**
+
+Organize the complete task as follows:
+
+task/
+
+agent/
+
+PROMPT.md
+
+files/
+
+event_controller.zip
+
+requirements.txt
+
+bench_logs.txt
+
+hooks/
+
+setup.sh
+
+references/
+
+gold.py
+
+naive_a.py
+
+naive_b.py
+
+steps.md
+
+verifier/
+
+grade.py
+
+report.py
+
+This is a proposed organization. Follow the actual web builder's upload locations and the grader kit's conventions.
+
+Inside `event_controller.zip`:
+
+```
+event_controller/
+├── CMakeLists.txt
+├── prj.conf
+├── boards/
+│   └── nucleo_f767zi.overlay
+└── src/
+    └── main.c
+```
+
+The initial `main.c` should contain realistic, partially working firmware rather than an empty implementation.
+
+You do not need an optional hidden test bench for this particular concept if the verifier can directly manipulate the simulated GPIO input and observe the output.
+
+## **5. Create three different solutions**
+
+### **Gold solution —&#x20;**`gold.py`
+
+The correct firmware should implement stable input qualification, independent output scheduling, and sufficient event buffering to satisfy all documented requirements.
+
+Possible Zephyr tools include `k_work_delayable`, `k_timer`, `k_msgq`, GPIO callbacks and threads. However, the grader must not require these specific APIs.
+
+### **Common mistake A —&#x20;**`naive_a.py`
+
+Implement delayed input acceptance without verifying that the input remained continuously active throughout the debounce period.
+
+This works with clean inputs but incorrectly accepts short electrical glitches.
+
+**Expected score: 0.80**
+
+### **Common mistake B —&#x20;**`naive_b.py`
+
+Implement correct input qualification and output timing, but use a single pending-event flag instead of preserving multiple pending events.
+
+This works with isolated inputs but merges events during rapid bursts.
+
+**Expected score: 0.70**
+
+### **Target grading results**
+
+Gold solution
+
+**1.00**
+
+Naive A — incorrect debounce
+
+**0.80**
+
+Naive B — event coalescing
+
+**0.70**
+
+Target scores only. Actual scores must be confirmed in the locked grader environment.
+
+## **6. Develop the grader**
+
+This is the most important part of the submission.
+
+The grader must rebuild the submitted firmware, run it in Renode and measure actual simulated hardware behavior.
+
+| Test scenario          | Hardware behavior to verify              |
+| ---------------------- | ---------------------------------------- |
+| Startup                | Output remains inactive                  |
+| Short input glitches   | Zero output pulses                       |
+| Clean isolated input   | Exactly one output pulse                 |
+| Sustained active input | No duplicate pulses                      |
+| Pulse timing           | Correct duration and spacing             |
+| Rapid input bursts     | Output count equals accepted input count |
+| Recovery after burst   | Subsequent events continue working       |
+
+Use different deterministic input durations, starting times, and burst patterns from any examples provided to the model, but keep them within the documented requirements.
+
+Renode provides testing capabilities for simulated button inputs, LED states, UART outputs and timing assertions.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://renode.readthedocs.io\&sz=32)
+
+documentation
+
+
+
+The grading workflow should be:
+
+1
+
+Copy submitted src/ into a trusted project
+
+2
+
+Build firmware using west
+
+3
+
+Launch Renode simulation
+
+4
+
+Inject deterministic GPIO input scenarios
+
+5
+
+Capture actual output transitions
+
+6
+
+Evaluate requirements independently
+
+7
+
+Calculate weighted reward
+
+8
+
+Write /out/reward.json
+
+Ensure that every build and simulated run has a wall-clock timeout. Use the supplied `report.py` rather than inventing a different reporting contract.
+
+## **7. Use AI throughout development**
+
+| Stage                      | Recommended tool                     |
+| -------------------------- | ------------------------------------ |
+| Engineering concept        | ChatGPT                              |
+| Requirements design        | ChatGPT or Claude                    |
+| Firmware implementation    | Codex or Claude Code                 |
+| Python grader development  | Codex                                |
+| File generation            | Codex or Cursor                      |
+| Debugging build errors     | Codex or Claude Code                 |
+| Independent quality review | A second AI model                    |
+| Final verification         | Platform's actual Verify environment |
+
+Use one AI model to develop the task and another to independently review it for ambiguity, grader weaknesses, incorrect assumptions and simulator incompatibilities.
+
+## **8. Estimated development time**
+
+| Development stage          | Estimated time |
+| -------------------------- | -------------- |
+| Task concept               | 15 minutes     |
+| Requirements and prompt    | 30 minutes     |
+| Initial firmware           | 45 minutes     |
+| Gold solution              | 45 minutes     |
+| Two incorrect solutions    | 30 minutes     |
+| Grader implementation      | 90 minutes     |
+| Debugging and verification | 90 minutes     |
+| Final documentation        | 15 minutes     |
+| **Total**                  | **6 hours**    |
+
+### **Effective earnings calculator**
+
+Submission payment
+
+# **$300**
+
+Effective hourly earnings
+
+# **$50.00/hr**
+
+Payment ($)
+
+Development time
+
+**6 hours**
+
+2h
+
+10h
+
+20h
+
+Assumes successful acceptance and full payment. Rejected submissions and rework reduce effective earnings.
+
+## **9. Final submission checklist**
+
+### **Submission readiness**
+
+0/14
+
+The task is original and not a Zephyr tutorial.
+
+All graded requirements appear in PROMPT.md or supporting documents.
+
+The initial firmware contains meaningful engineering defects.
+
+Gold solution scores exactly 1.00.
+
+Naive A fails only the intended checks.
+
+Naive B fails only the intended checks.
+
+Alternative valid implementations pass.
+
+The grader measures actual simulated hardware behavior.
+
+Repeated grading produces identical results.
+
+Full grading finishes within 900 seconds.
+
+The grader cannot be bypassed with fabricated console output.
+
+No hidden solution or test cases are accidentally exposed.
+
+Project size and file locations satisfy the brief.
+
+All submitted content is verified and authorized for reuse.
+
+## **10. Recommended development order**
+
+\#chatgpt-mermaid-\_r_gp\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_gp\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_gp\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_gp\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_gp\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_gp\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_gp\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_gp\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_gp\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_gp\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_gp\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_gp\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_gp\_ p{margin:0;}#chatgpt-mermaid-\_r_gp\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_gp\_ .label text,#chatgpt-mermaid-\_r_gp\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .node rect,#chatgpt-mermaid-\_r_gp\_ .node circle,#chatgpt-mermaid-\_r_gp\_ .node ellipse,#chatgpt-mermaid-\_r_gp\_ .node polygon,#chatgpt-mermaid-\_r_gp\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .rough-node .label text,#chatgpt-mermaid-\_r_gp\_ .node .label text,#chatgpt-mermaid-\_r_gp\_ .image-shape .label,#chatgpt-mermaid-\_r_gp\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_gp\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .rough-node .label,#chatgpt-mermaid-\_r_gp\_ .node .label,#chatgpt-mermaid-\_r_gp\_ .image-shape .label,#chatgpt-mermaid-\_r_gp\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_gp\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_gp\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_gp\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_gp\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_gp\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_gp\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_gp\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_gp\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_gp\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_gp\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_gp\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_gp\_ .icon-shape,#chatgpt-mermaid-\_r_gp\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_gp\_ .icon-shape p,#chatgpt-mermaid-\_r_gp\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_gp\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_gp\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_gp\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_gp\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_gp\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_gp\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_gp\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_gp\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_gp\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_gp\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_gp\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_gp\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_gp\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_gp\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_gp\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_gp\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .node rect,#chatgpt-mermaid-\_r_gp\_ .node circle,#chatgpt-mermaid-\_r_gp\_ .node ellipse,#chatgpt-mermaid-\_r_gp\_ .node polygon,#chatgpt-mermaid-\_r_gp\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_gp\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_gp\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_gp\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_gp\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_gp\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Engineering conceptDefine requirementsCreate initial firmwareCreate gold solutionDevelop graderCreate naive solutionsRun platform VerifyCorrect scores?Debug and improveIndependent quality reviewFinal submissionNoYes
+
+**My recommendation:** Start with this GPIO-based task rather than complicated I2C, SPI, or multi-board firmware. Focus on the reliability of the grader because that is where much of the submission quality is determined.
+
+The proposed engineering concept, timings, weights and scores are a development blueprint, not a tested submission. I have not executed the locked Zephyr/Renode environment or inspected its supplied grader kit, so those details must be validated before submitting.
