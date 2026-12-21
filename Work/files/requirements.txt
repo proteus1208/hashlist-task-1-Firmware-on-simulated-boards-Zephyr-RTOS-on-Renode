@@ -14,7 +14,7 @@ Requirements:
 R1 - Startup
 - Builds with `west build -b nucleo_f767zi`.
 - led0 and led2 configured as outputs, starting at 0.
-- No output pulses or alarms while sw0 is inactive.
+- Keep both outputs low during the 500 ms startup period before the first input.
 
 R2 - Noise / glitch rejection
 - sw0 must stay continuously active >= 20 ms to qualify.
@@ -37,10 +37,8 @@ R5 - Bursts
 - All queued pulses finish within 1.5 s after the last input event, and normal events work after.
 
 R6 - Jam alarm (led2)
-- Turn on led2 after 500 to 540 ms of continuous activity, measured from
-  when sw0 becomes active. Emit only one led0 pulse for the part.
-- Before led2 turns on, any inactive sample resets the jam timer. Start
-  timing again when sw0 next becomes active.
+- Turn on led2 after 500 to 540 ms of uninterrupted activity on sw0.
+  Emit only one led0 pulse for the jammed part.
 - An inactive interval shorter than 20 ms must neither re-arm the part
   counter nor clear an alarm that is already on.
 - If sw0 stays inactive for at least 20 ms, clear led2 20 to 50 ms from
