@@ -1,24 +1,28 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
 cd /app
-# The builder may expand the upload into a directory named after the ZIP.
-if [[ -f files/event_controller.zip ]]; then
-    unzip -qo files/event_controller.zip -d /app
-else
-    source_dir=files/event_controller
-    if [[ -d "$source_dir/event_controller" ]]; then
-        source_dir="$source_dir/event_controller"
+# The builder may expand the ZIP into a directory with the same name.
+for base in data/task files; do
+    if [ -f "$base/event_controller.zip" ]; then
+        unzip -qo "$base/event_controller.zip" -d /app
+        break
     fi
-    mkdir -p event_controller
-    cp -R "$source_dir/." event_controller/
-fi
+    src="$base/event_controller"
+    if [ -f "$src/event_controller/src/main.c" ]; then
+        src="$src/event_controller"
+    fi
+    if [ -f "$src/src/main.c" ]; then
+        mkdir -p event_controller
+        cp -R "$src/." event_controller/
+        break
+    fi
+done
 
-test -f event_controller/src/main.c
-# The builder supplies read-only handouts. Protect writable copies on local runs.
-if [[ -w files ]]; then
-    chown -R root:root files
-    chmod -R a+rX,a-w files
+if [ ! -f event_controller/src/main.c ]; then
+    echo "Missing event_controller project in /app/data/task or /app/files" >&2
+    exit 1
 fi
+# Leave the platform's read-only handouts untouched.
 chown -R engineer:engineer event_controller
 chmod -R u+rwX event_controller
