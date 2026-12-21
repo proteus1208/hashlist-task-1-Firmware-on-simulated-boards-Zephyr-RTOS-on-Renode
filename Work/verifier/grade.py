@@ -13,6 +13,7 @@ time, and writes the weighted check results JSON.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -299,6 +300,8 @@ def evaluate_scenarios(s1: Run, s2: Run, s3: Run, s4: Run) -> dict[str, dict]:
                     r1_reasons.append(
                         f"{label} not configured as an output at 500 ms (MODER bits {mode:02b})"
                     )
+        if not any(p.start_ms >= 500.0 for p in p1):
+            r1_reasons.append("no completed led0 pulse after startup to demonstrate a working output")
         startup_p = [p for p in p1 if p.start_ms < 500.0]
         startup_a = [a for a in a1 if a.start_ms < 500.0]
         early_hi = [t for t, v in s1.led0 + s1.led2 if v == 1 and t < 500.0]
@@ -373,6 +376,8 @@ def evaluate_scenarios(s1: Run, s2: Run, s3: Run, s4: Run) -> dict[str, dict]:
             r4_reasons.append(
                 f"{len(bad_widths)} pulse(s) outside 75..85 ms (e.g. {bad_widths[0]:.1f} ms)"
             )
+    if not any(len(pulses) >= 2 for pulses in (p1, p2, p3, p4)):
+        r4_reasons.append("no pair of completed pulses in a scenario to measure spacing")
     for label, plist in (("s1", p1), ("s2", p2), ("s3", p3), ("s4", p4)):
         for i in range(1, len(plist)):
             gap = plist[i].start_ms - plist[i - 1].end_ms
@@ -529,6 +534,23 @@ def _run_renode_scenario(
     return run
 
 
+# Setup may leave the supplied firmware in place when an answer writes nothing.
+# Fingerprint only the starter, never the reference or a proposed solution.
+STARTER_MAIN_SHA256 = "fbbe792bd483083297667bc7245cdf44b33f80132979c8b62a645b6f08ec494e"
+
+
+def missing_firmware(src: Path) -> str:
+    main = src / "main.c"  # The pristine CMakeLists.txt builds this translation unit.
+    if not main.is_file():
+        return "Missing src/main.c"
+    source = b" ".join(main.read_bytes().split())
+    if not source:
+        return "Empty src/main.c"
+    if hashlib.sha256(source).hexdigest() == STARTER_MAIN_SHA256:
+        return "Only the unmodified starter firmware was submitted"
+    return ""
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print("Usage: grade.py <app_dir> <result_json_path>", file=sys.stderr)
@@ -539,12 +561,9 @@ def main() -> int:
 
     submitted_proj = app_dir / PROJECT_NAME
     submitted_src = submitted_proj / "src"
-    if not submitted_src.is_dir():
-        _write_result(
-            out_path,
-            _fail_all(f"Missing submitted source directory: {submitted_src}"),
-            "no_answer_file",
-        )
+    missing = missing_firmware(submitted_src)
+    if missing:
+        _write_result(out_path, _fail_all(missing), "no_answer_file")
         return 0
 
     with tempfile.TemporaryDirectory(prefix="grade_evctrl_") as tmp:

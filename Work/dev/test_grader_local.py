@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -239,6 +240,12 @@ def main() -> int:
         )
         print(f"[PASS] Simulated {mode:7s}: score={score:.2f}, failed={failed}")
 
+    silent = grade.Run(moder_b=0x10000001, probes_ok=True, done=True)
+    assert score_checks(grade.evaluate_scenarios(*([silent] * 4))) == (0.0, every)
+    single = grade.Run(led0=[(520., 1), (600., 0)], moder_b=0x10000001, probes_ok=True, done=True)
+    assert not grade.evaluate_scenarios(*([single] * 4))["pulse_timing"]["passed"]
+    print("[PASS] Configured but silent outputs and unmeasurable pulse spacing")
+
     with tempfile.TemporaryDirectory() as tmp:
         reward_out = Path(tmp) / "reward.json"
         env = dict(
@@ -247,16 +254,34 @@ def main() -> int:
             APP_DIR=str(Path(tmp) / "empty_app"),
             REWARD_OUT=str(reward_out),
         )
-        subprocess.run(
-            [sys.executable, str(WORK / "verifier" / "report.py")],
-            env=env,
-            check=True,
-        )
-        payload = json.loads(reward_out.read_text(encoding="utf-8"))
-        assert payload["reward"] == 0.0
-        assert payload["strict_pass"] is False
-        assert payload["failure_category"] == "no_answer_file"
-    print("[PASS] report.py + grade.py missing-file contract verified (no_answer_file)")
+        def check_no_answer(case: str) -> None:
+            reward_out.unlink(missing_ok=True)
+            subprocess.run(
+                [sys.executable, str(WORK / "verifier" / "report.py")],
+                env=env,
+                check=True,
+            )
+            payload = json.loads(reward_out.read_text(encoding="utf-8"))
+            assert payload["reward"] == 0.0 and not payload["strict_pass"], payload
+            assert payload["failure_category"] == "no_answer_file", payload
+            assert set(payload["info"]["failed"]) == set(every), payload
+            print(f"[PASS] report.py + grade.py: {case} scores 0.00, all checks fail")
+
+        check_no_answer("missing project")
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(env["APP_DIR"])
+        project = Path(env["APP_DIR"]) / "event_controller"
+        check_no_answer("unchanged setup project")
+        for file in project.rglob("*"):
+            if file.is_file():
+                file.write_bytes(b"")
+        check_no_answer("all artifact files emptied")
+        (project / "src" / "main.c").write_bytes(b"  \r\n")
+        check_no_answer("whitespace-only firmware")
+        for script in ("gold", "naive_a", "naive_b", "naive_c"):
+            code = runpy.run_path(str(WORK / "references" / f"{script}.py"))["MAIN_C"]
+            (project / "src" / "main.c").write_text(code, encoding="utf-8")
+            assert not grade.missing_firmware(project / "src")
 
     return 0
 
