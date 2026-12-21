@@ -53,6 +53,9 @@ static void tick_cb(struct k_timer *t)
 				}
 			}
 		} else {
+			if (!jam_on) {
+				hi_cnt = 0;
+			}
 			lo_cnt++;
 			if (lo_cnt >= DB_TICKS) {
 				lo_cnt = 0;

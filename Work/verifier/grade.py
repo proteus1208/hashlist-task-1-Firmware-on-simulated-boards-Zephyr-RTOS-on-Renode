@@ -234,19 +234,24 @@ def scenario_burst_8_events() -> list[tuple[str, int]]:
     return cmds
 
 
+JAM_RESTART_MS = 500 + 300 + 10
+JAM_RELEASE_MS = JAM_RESTART_MS + 650 + 10 + 140
+RECOVERY_MS = JAM_RELEASE_MS + 300
+
+
 def scenario_jam_fault_and_recovery() -> list[tuple[str, int]]:
-    """Scenario 4: Stuck sensor >= 500 ms, brief 10 ms dip during jam, clear, recovery."""
+    """Interrupt continuous activity before the alarm and again while it is on."""
     return [
         ("run", 500),
-        # Jam begins at t = 500 ms, held active for 650 ms (until t = 1150 ms)
-        ("press", 0), ("run", 650),
-        # Brief 10 ms inactive dip (< 20 ms) at t = 1150..1160 ms: must NOT clear led2
+        ("press", 0), ("run", 300),
+        # Restart jam timing without accepting a second part.
         ("release", 0), ("run", 10),
-        # Held active another 140 ms (until t = 1300 ms)
+        ("press", 0), ("run", 650),
+        # The same interruption must leave an asserted alarm on.
+        ("release", 0), ("run", 10),
         ("press", 0), ("run", 140),
-        # Jam cleared at t = 1300 ms; stays inactive for 300 ms (until t = 1600 ms)
         ("release", 0), ("run", 300),
-        # Post-jam normal valid event at t = 1600 ms (40 ms active)
+        # Normal part after the alarm clears.
         ("press", 0), ("run", 40), ("release", 0), ("run", 260),
     ]
 
@@ -414,8 +419,8 @@ def evaluate_scenarios(s1: Run, s2: Run, s3: Run, s4: Run) -> dict[str, dict]:
     r6_reasons: list[str] = []
     if stuck4 or astuck4:
         r6_reasons.append("output or alarm remained stuck high after jam cleared")
-    jam_led0 = [p for p in p4 if 500.0 <= p.start_ms < 1600.0]
-    rec_led0 = [p for p in p4 if p.start_ms >= 1600.0]
+    jam_led0 = [p for p in p4 if 500.0 <= p.start_ms < RECOVERY_MS]
+    rec_led0 = [p for p in p4 if p.start_ms >= RECOVERY_MS]
     if len(jam_led0) != 1:
         r6_reasons.append(f"expected 1 led0 pulse for jammed part, got {len(jam_led0)}")
     if len(rec_led0) != 1:
@@ -423,17 +428,17 @@ def evaluate_scenarios(s1: Run, s2: Run, s3: Run, s4: Run) -> dict[str, dict]:
     if len(a4) != 1:
         r6_reasons.append(f"expected exactly 1 continuous led2 jam alarm, got {len(a4)}")
     else:
-        assert_lat = a4[0].start_ms - 500.0
-        clear_lat = a4[0].end_ms - 1300.0
+        assert_lat = a4[0].start_ms - JAM_RESTART_MS
+        clear_lat = a4[0].end_ms - JAM_RELEASE_MS
         if not (500.0 <= assert_lat <= 540.0):
-            r6_reasons.append(f"led2 asserted at +{assert_lat:.1f} ms (expected 500..540 ms)")
+            r6_reasons.append(f"led2 asserted {assert_lat:.1f} ms after the second activation (expected 500..540 ms)")
         if not (20.0 <= clear_lat <= 50.0):
             r6_reasons.append(f"led2 cleared at +{clear_lat:.1f} ms after release (expected 20..50 ms)")
     r6_ok = len(r6_reasons) == 0
     checks["jam_fault_alarm"] = {
         "passed": r6_ok,
         "weight": WEIGHTS["jam_fault_alarm"],
-        "note": "Jam fault led2 asserted at >=500 ms, ignored 10 ms dip, cleared after >=20 ms inactive."
+        "note": "Jam timing restarted after the first dip. The alarm survived the second dip and cleared on time."
         if r6_ok
         else "; ".join(r6_reasons),
     }

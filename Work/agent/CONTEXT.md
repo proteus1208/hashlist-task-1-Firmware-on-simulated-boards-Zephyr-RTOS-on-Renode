@@ -5,4 +5,4 @@ Ops came back with three complaints from the floor:
 - when parts come through in a fast burst, the counter misses some of them
 - if a part jams in front of the sensor, the red alarm LED never comes on
 
-The starter project is in `/app/event_controller`. I dropped the spec (`requirements.txt`) and a couple bench captures (`bench_logs.txt`) in `/app/files/`.
+The starter project is in `/app/event_controller`. The spec (`requirements.txt`) and bench captures (`bench_logs.txt`) are in `/app/data/task/`. If the handouts were uploaded together, look in `/app/files/`.

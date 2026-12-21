@@ -1,0 +1,7 @@
+{
+  "title": "Reliable production event signal controller",
+  "agent_user": "engineer",
+  "criteria": [],
+  "artifacts": ["/app/event_controller/"],
+  "primary_artifact": "/app/event_controller/"
+}

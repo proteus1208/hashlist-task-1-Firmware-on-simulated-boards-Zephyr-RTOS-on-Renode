@@ -1,5 +1,7 @@
 # Verification Report
 
+These results predate the engineer setup and the pre-alarm interruption test. Re-run Verify for the revised task.
+
 ## 1. Real Renode run in the locked grader image
 Image: `ghcr.io/talentrator/dop-docker-images/zephyr-renode:v4.4.2@sha256:33c8bd54...`
 (Zephyr 4.4.2, SDK 1.0.1, Renode 1.17.0), run as root with 2 CPUs / 4 GiB, through

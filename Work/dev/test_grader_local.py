@@ -79,6 +79,8 @@ def simulate_firmware(
                                 jam_asserted = True
                                 set_led2(t_ms, 1)
                     else:
+                        if not jam_asserted:
+                            active_cnt = 0
                         inactive_cnt += 1
                         if inactive_cnt >= 11:
                             inactive_cnt = 0
@@ -110,6 +112,8 @@ def simulate_firmware(
                                 jam_asserted = True
                                 set_led2(t_ms, 1)
                     else:
+                        if not jam_asserted:
+                            active_cnt = 0
                         inactive_cnt += 1
                         if inactive_cnt >= 11:
                             inactive_cnt = 0
@@ -194,6 +198,26 @@ def main() -> int:
         led0, led2 = simulate_firmware(mode, cmds)
         # PB0 and PB14 in general-purpose output mode, as Renode reads them
         return grade.Run(led0=led0, led2=led2, moder_b=0x10000001, probes_ok=True, done=True)
+
+    baseline = [as_run("gold", scenario) for scenario in (s1, s2, s3)]
+
+    def jam_passes(on: int, off: int, *, extra_part=False, drop_alarm=False) -> bool:
+        run = as_run("gold", s4)
+        # Second activation at 810 ms, final release at 1610 ms.
+        run.led2 = [(810 + on, 1), (1610 + off, 0)]
+        if drop_alarm:
+            run.led2[1:1] = [(1460, 0), (1470, 1)]
+        if extra_part:
+            run.led0[2:2] = [(830, 1), (910, 0)]
+        return grade.evaluate_scenarios(*baseline, run)["jam_fault_alarm"]["passed"]
+
+    assert jam_passes(500, 20) and jam_passes(540, 50)
+    assert not jam_passes(200, 20)  # Old counter retained 300 ms of activity.
+    assert not jam_passes(499, 20) and not jam_passes(541, 20)
+    assert not jam_passes(500, 19) and not jam_passes(500, 51)
+    assert not jam_passes(500, 20, extra_part=True)
+    assert not jam_passes(500, 20, drop_alarm=True)
+    print("[PASS] Jam timing boundaries, pre-alarm interruption and post-alarm dip")
 
     every = list(grade.WEIGHTS)
     for mode, exp_score, exp_failed in (

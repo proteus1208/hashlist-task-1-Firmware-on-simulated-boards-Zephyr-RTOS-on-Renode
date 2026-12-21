@@ -3,9 +3,9 @@ Line 3 Event Controller - Firmware Spec
 
 Hardware:
 - Board: nucleo_f767zi (Zephyr 4.4.2)
-- sw0  (PC13, active-low): part sensor input. The sensor pulls PC13 low while
-  a part is in front of it; the board devicetree already declares sw0 as
-  GPIO_ACTIVE_LOW. "Active" below means a part is present (PC13 low).
+- sw0 (PC13, active-low) is the part sensor input. PC13 is low when active
+  (part present) and high when inactive (no part). The board devicetree
+  declares sw0 as GPIO_ACTIVE_LOW.
 - led0 (PB0,  active-high): 80 ms pulse out to PLC
 - led2 (PB14, active-high): jam fault alarm
 
@@ -14,7 +14,7 @@ Requirements:
 R1 - Startup
 - Builds with `west build -b nucleo_f767zi`.
 - led0 and led2 configured as outputs, starting at 0.
-- No output pulses or alarms while sw0 is idle.
+- No output pulses or alarms while sw0 is inactive.
 
 R2 - Noise / glitch rejection
 - sw0 must stay continuously active >= 20 ms to qualify.
@@ -32,14 +32,19 @@ R4 - Output pulse timing
 - When events are queued, next pulse starts 20..35 ms after previous pulse ends.
 
 R5 - Bursts
-- Buffer up to 8 valid events arriving faster than 100 ms/event (e.g. 30 ms on / 30 ms off).
+- Buffer up to 8 valid events arriving faster than 100 ms/event (e.g. 30 ms active / 30 ms inactive).
 - Output pulse count == valid input count, led2 stays 0.
 - All queued pulses finish within 1.5 s after the last input event, and normal events work after.
 
 R6 - Jam alarm (led2)
-- sw0 continuously active >= 500 ms -> led2 goes high at 500..540 ms from rising edge (still only 1 led0 pulse).
-- Brief inactive dips (< 20 ms) during a jam must not clear led2 or fire another led0 pulse.
-- Once sw0 is continuously inactive >= 20 ms, led2 clears within 20..50 ms and normal operation resumes.
+- Turn on led2 after 500 to 540 ms of continuous activity, measured from
+  when sw0 becomes active. Emit only one led0 pulse for the part.
+- Before led2 turns on, any inactive sample resets the jam timer. Start
+  timing again when sw0 next becomes active.
+- An inactive interval shorter than 20 ms must neither re-arm the part
+  counter nor clear an alarm that is already on.
+- If sw0 stays inactive for at least 20 ms, clear led2 20 to 50 ms from
+  the beginning of that inactive interval and resume normal operation.
 
 Testing:
 Built with west for nucleo_f767zi and run in Renode on its stock nucleo_f767zi
