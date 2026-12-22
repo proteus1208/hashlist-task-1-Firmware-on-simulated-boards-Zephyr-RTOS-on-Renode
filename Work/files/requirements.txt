@@ -1,53 +1,77 @@
-Line 3 Event Controller - Firmware Spec
-=======================================
+Line 3 transfer belt, nucleo_f767zi, Zephyr 4.4.2
 
-Hardware:
-- Board: nucleo_f767zi (Zephyr 4.4.2)
-- sw0 (PC13, active-low) is the part sensor input. PC13 is low when active
-  (part present) and high when inactive (no part). The board devicetree
-  declares sw0 as GPIO_ACTIVE_LOW.
-- led0 (PB0,  active-high): 80 ms pulse out to PLC
-- led2 (PB14, active-high): jam fault alarm
-
-Requirements:
+Wiring
+- Entry eye A is sw0 on PC13. Low is active, high is inactive.
+  The board already declares sw0 as GPIO_ACTIVE_LOW.
+- Exit eye B is PC7. High is active, low is inactive.
+- PLC BUSY is PC6. High means busy. PC6 and PC7 are externally driven
+  GPIO inputs on port C. Both start low.
+- led0 (PB0) and led2 (PB14) are active-high outputs.
 
 R1 - Startup
-- Builds with `west build -b nucleo_f767zi`.
-- led0 and led2 configured as outputs, starting at 0.
-- Keep both outputs low during the 500 ms startup period before the first input.
+Build with west build -b nucleo_f767zi. Set up both outputs and hold
+them low throughout the first 500 ms with the belt empty.
 
-R2 - Noise / glitch rejection
-- sw0 must stay continuously active >= 20 ms to qualify.
-- Pulses < 20 ms (e.g. 5-15 ms glitches, chatter) -> 0 pulses on led0, 0 alarms on led2.
-- Controller keeps working normally after noise.
+R2 - Noise
+Qualify each eye independently after 20 ms continuously active. Ignore
+shorter assertions, including chatter. The next valid part must still work.
 
-R3 - Single event & re-arm
-- Continuous active >= 20 ms produces exactly 1 led0 pulse regardless of hold time.
-- After qualifying, sw0 must stay continuously inactive >= 20 ms before re-arming.
-- Isolated event (output idle): led0 rises 20..40 ms after sw0 goes active.
+R3 - Counting
+After an eye qualifies, it takes 20 ms continuously inactive to re-arm
+that eye. A long hold is one detection. Send one led0 pulse per forward
+transfer as defined in R9, subject to the cutoff in R8. With the PLC ready
+and output idle, start 20 to 40 ms after B became active.
 
-R4 - Output pulse timing
-- led0 pulse width: 80 +/- 5 ms (75..85 ms).
-- Minimum gap between led0 pulses: 20 ms.
-- When events are queued, next pulse starts 20..35 ms after previous pulse ends.
+R4 - PLC pulse
+Keep led0 high for 80 +/- 5 ms. Leave at least 20 ms between pulses.
+If another count is already waiting when a pulse ends and the PLC stays
+ready, the gap must be 20 to 35 ms.
 
 R5 - Bursts
-- Buffer up to 8 valid events arriving faster than 100 ms/event (e.g. 30 ms active / 30 ms inactive).
-- Output pulse count == valid input count, led2 stays 0.
-- All queued pulses finish within 1.5 s after the last input event, and normal events work after.
+Allow up to 8 parts in a burst. With the PLC ready, all 8 must get through
+at 30 ms active / 30 ms inactive on each eye and 120 ms travel time.
+Finish within 1.5 s of the last exit release and count the next part
+normally. The bench allows the output to drain between bursts.
 
-R6 - Jam alarm (led2)
-- Turn on led2 after 500 to 540 ms of uninterrupted activity on sw0.
-  Emit only one led0 pulse for the jammed part.
-- An inactive interval shorter than 20 ms must neither re-arm the part
-  counter nor clear an alarm that is already on.
-- If sw0 stays inactive for at least 20 ms, clear led2 20 to 50 ms from
-  the beginning of that inactive interval and resume normal operation.
+R6 - Entry jam
+Turn on led2 after 500 to 540 ms of uninterrupted activity on A. Once on,
+it stays on through inactive intervals shorter than 20 ms. If A stays
+inactive for at least 20 ms, clear led2 between 20 and 50 ms from the
+start of that interval. This applies even during BUSY and even if no
+exit is detected. Only A controls led2. A jam by itself earns no count.
 
-Testing:
-Built with west for nucleo_f767zi and run in Renode on its stock nucleo_f767zi
-platform. sw0 is driven through the board's user button
-(sysbus.gpioPortC.UserButton1 Press = part present, Release = no part), and the
-actual level changes on led0 (PB0) and led2 (PB14) are checked in virtual time.
-Before any input, the unit idles for 500 ms; by then led0 and led2 must already
-be configured as outputs and low.
+R7 - PLC interlock
+Never start a new pulse while BUSY. Finish a pulse already underway at
+its normal width. Do not repeat it. Both eyes and the jam light keep
+working. The PLC is ready after PC6 has been low continuously for 40 ms.
+
+For a count already waiting, the first legal start is the later of 40 ms
+after PC6 goes low and 20 ms after the preceding pulse ends. Start within
+15 ms of that point if the PLC stays ready and a count is still valid.
+The two waits can overlap. Apply this on every interruption, including
+while catching up. Send confirmed counts in exit order.
+
+R8 - Batch cutoff
+Each pulse must start no later than 700 ms after A became active for that
+part. This includes travel time and all time spent waiting for the PLC.
+A pulse started by the deadline finishes normally. Skip expired counts
+without wasting a slot. If all waiting counts expire, leave led0 low.
+The next valid transfer still counts. Expiration has no effect on either
+eye's re-arm time or the jam light.
+
+R9 - Forward transfers
+Measure travel from the beginning of the qualifying active interval on A
+to the beginning of the qualifying active interval on B. The limits are
+80 to 220 ms inclusive. Several parts can be in flight at once.
+
+Each qualified B detection confirms the oldest unmatched A detection
+within those limits. Use each detection at most once. Ignore a B with
+no eligible A. An early B does not cancel a later valid match. Ignore
+entries that never reach B in time. A reverse pass (B then A) alone
+must give no count. The same rules apply during a PLC interruption.
+
+Bench
+Renode uses the stock nucleo_f767zi and measures PB0 and PB14 in virtual
+time. Drive A with sysbus.gpioPortC.UserButton1 Press or Release.
+Drive B with sysbus.gpioPortC OnGPIO 7 true or false.
+Drive BUSY with sysbus.gpioPortC OnGPIO 6 true or false.

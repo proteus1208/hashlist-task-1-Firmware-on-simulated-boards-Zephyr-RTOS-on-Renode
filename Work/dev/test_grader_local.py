@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import functools
 import runpy
 import subprocess
 import sys
@@ -16,138 +17,74 @@ sys.path.insert(0, str(WORK / "verifier"))
 import grade  # noqa: E402
 
 
-def simulate_firmware(
-    mode: str, commands: list[tuple[str, int]]
-) -> tuple[list[tuple[float, int]], list[tuple[float, int]]]:
-    """Discrete 1 ms virtual-time simulator of the C firmware state machines."""
-    waveform: list[int] = []
-    pin_in = 0
+# Host-only harness. Use the reference callbacks directly, with fake GPIO and time.
+HARNESS = r'''
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+struct k_timer;
+struct device;
+struct gpio_dt_spec { int id; };
+#define GPIO_DT_SPEC_GET(name, prop) {name}
+#define DT_ALIAS(x) x
+#define sw0 13
+#define led0 0
+#define led2 2
+#define DEVICE_DT_GET(x) NULL
+#define ARG_UNUSED(x) (void)(x)
+static int part_in, busy_in, exit_in, ms;
+static int gpio_pin_get_raw(const struct device *dev, int pin);
+#define gpio_pin_get_dt(spec) ((void)(spec), part_in)
+#define gpio_pin_set_dt(spec, value) printf("%d %d %d\n", ms, (spec)->id, value)
+'''
+
+DRIVER = r'''
+static int gpio_pin_get_raw(const struct device *dev, int pin) {
+    (void)dev;
+    return pin == 6 ? busy_in : pin == 7 ? exit_in : -1;
+}
+int main(void) {
+    int duration;
+    while (scanf("%d%d%d%d", &part_in, &busy_in, &exit_in, &duration) == 4) {
+        for (int i=0; i<duration; i++, ms++)
+            if (ms && ms % SAMPLE_MS == 0) tick_cb(NULL);
+    }
+    return 0;
+}
+'''
+
+build = tempfile.TemporaryDirectory()
+
+
+@functools.lru_cache(None)
+def host_binary(mode):
+    code = runpy.run_path(str(WORK / "references" / f"{mode}.py"))["MAIN_C"]
+    body = code[code.index("#define SAMPLE_MS"):code.index("K_TIMER_DEFINE")]
+    exe = Path(build.name) / (mode + ".exe")
+    subprocess.run(["gcc", "-std=c11", "-Wall", "-Werror", "-x", "c", "-", "-o", str(exe)],
+                   input=HARNESS + body + DRIVER, text=True, check=True)
+    return exe
+
+
+def simulate_firmware(mode, commands):
+    part = busy = discharge = 0
+    intervals = []
     for action, arg in commands:
-        if action == "press":
-            pin_in = 1
-        elif action == "release":
-            pin_in = 0
+        if action == "busy":
+            busy = arg
+        elif action == "exit":
+            discharge = arg
         elif action == "run":
-            waveform.extend([pin_in] * arg)
-
-    led0_edges: list[tuple[float, int]] = []
-    led2_edges: list[tuple[float, int]] = []
-    led0_state = 0
-    led2_state = 0
-
-    def set_led0(t_ms: int, val: int) -> None:
-        nonlocal led0_state
-        if val != led0_state:
-            led0_state = val
-            led0_edges.append((float(t_ms), val))
-
-    def set_led2(t_ms: int, val: int) -> None:
-        nonlocal led2_state
-        if val != led2_state:
-            led2_state = val
-            led2_edges.append((float(t_ms), val))
-
-    sem = 0
-    sem_max = 1 if mode == "naive_b" else 32
-    db_state = "IDLE"
-    active_cnt = 0
-    inactive_cnt = 0
-    delay_cnt = 0
-    jam_asserted = False
-    has_jam = mode != "naive_c"
-
-    out_phase = "WAIT"
-    out_rem = 0
-
-    for t_ms, val in enumerate(waveform):
-        if t_ms > 0 and t_ms % 2 == 0:
-            if mode in ("gold", "naive_b", "naive_c"):
-                if db_state == "IDLE":
-                    if val > 0:
-                        active_cnt += 1
-                        if active_cnt >= 11:
-                            inactive_cnt = 0
-                            db_state = "WAIT_INACTIVE"
-                            sem = min(sem + 1, sem_max)
-                    else:
-                        active_cnt = 0
-                else:
-                    if val > 0:
-                        inactive_cnt = 0
-                        if has_jam and active_cnt < 251:
-                            active_cnt += 1
-                            if active_cnt >= 251 and not jam_asserted:
-                                jam_asserted = True
-                                set_led2(t_ms, 1)
-                    else:
-                        if not jam_asserted:
-                            active_cnt = 0
-                        inactive_cnt += 1
-                        if inactive_cnt >= 11:
-                            inactive_cnt = 0
-                            active_cnt = 0
-                            if jam_asserted:
-                                jam_asserted = False
-                                set_led2(t_ms, 0)
-                            db_state = "IDLE"
-            elif mode == "naive_a":
-                if db_state == "IDLE":
-                    if val > 0:
-                        delay_cnt = 1
-                        active_cnt = 1
-                        db_state = "QUALIFYING_BLIND"
-                elif db_state == "QUALIFYING_BLIND":
-                    delay_cnt += 1
-                    active_cnt = active_cnt + 1 if val > 0 else 0
-                    if delay_cnt >= 11:
-                        delay_cnt = 0
-                        inactive_cnt = 0
-                        db_state = "WAIT_INACTIVE"
-                        sem = min(sem + 1, sem_max)
-                else:
-                    if val > 0:
-                        inactive_cnt = 0
-                        if active_cnt < 251:
-                            active_cnt += 1
-                            if active_cnt >= 251 and not jam_asserted:
-                                jam_asserted = True
-                                set_led2(t_ms, 1)
-                    else:
-                        if not jam_asserted:
-                            active_cnt = 0
-                        inactive_cnt += 1
-                        if inactive_cnt >= 11:
-                            inactive_cnt = 0
-                            active_cnt = 0
-                            if jam_asserted:
-                                jam_asserted = False
-                                set_led2(t_ms, 0)
-                            db_state = "IDLE"
-
-        if out_phase == "WAIT":
-            if sem > 0:
-                sem -= 1
-                set_led0(t_ms, 1)
-                out_phase = "HIGH"
-                out_rem = 80
-        elif out_phase == "HIGH":
-            out_rem -= 1
-            if out_rem <= 0:
-                set_led0(t_ms, 0)
-                out_phase = "LOW"
-                out_rem = 20
-        elif out_phase == "LOW":
-            out_rem -= 1
-            if out_rem <= 0:
-                if sem > 0:
-                    sem -= 1
-                    set_led0(t_ms, 1)
-                    out_phase = "HIGH"
-                    out_rem = 80
-                else:
-                    out_phase = "WAIT"
-
-    return led0_edges, led2_edges
+            intervals.append(f"{part} {busy} {discharge} {arg}")
+        else:
+            part = int(action == "press")
+    result = subprocess.run([str(host_binary(mode))], input="\n".join(intervals),
+                            capture_output=True, text=True, check=True, timeout=5)
+    edges = {0: [], 2: []}
+    for line in result.stdout.splitlines():
+        ms, pin, state = map(int, line.split())
+        edges[pin].append((ms, state))
+    return edges[0], edges[2]
 
 
 def score_checks(checks: dict[str, dict]) -> tuple[float, list[str]]:
@@ -192,6 +129,9 @@ def main() -> int:
     s2 = grade.scenario_isolated_and_sustained()
     s3 = grade.scenario_burst_8_events()
     s4 = grade.scenario_jam_fault_and_recovery()
+    s5 = grade.scenario_plc_interlock()
+    s6 = grade.scenario_request_expiry()
+    s7 = grade.scenario_matching()
 
     def as_run(mode: str, cmds: list[tuple[str, int]]) -> "grade.Run":
         if mode == "empty":  # firmware that never touches GPIOB
@@ -200,6 +140,7 @@ def main() -> int:
         # PB0 and PB14 in general-purpose output mode, as Renode reads them
         return grade.Run(led0=led0, led2=led2, moder_b=0x10000001, probes_ok=True, done=True)
 
+    plc = [as_run("gold", cmds) for cmds in (s5, s6, s7)]
     baseline = [as_run("gold", scenario) for scenario in (s1, s2, s3)]
 
     def jam_passes(on: int, off: int, *, extra_part=False, drop_alarm=False) -> bool:
@@ -210,7 +151,7 @@ def main() -> int:
             run.led2[1:1] = [(1460, 0), (1470, 1)]
         if extra_part:
             run.led0[2:2] = [(830, 1), (910, 0)]
-        return grade.evaluate_scenarios(*baseline, run)["jam_fault_alarm"]["passed"]
+        return grade.evaluate_scenarios(*baseline, run, *plc)["jam_fault_alarm"]["passed"]
 
     assert jam_passes(500, 20) and jam_passes(540, 50)
     assert not jam_passes(200, 20)  # Old counter retained 300 ms of activity.
@@ -220,12 +161,58 @@ def main() -> int:
     assert not jam_passes(500, 20, drop_alarm=True)
     print("[PASS] Jam timing boundaries, pre-alarm interruption and post-alarm dip")
 
+    assert abs(sum(grade.WEIGHTS.values()) - 1) < 1e-8
+    for cmds in (s5, s6, s7):
+        script = grade.build_resc_script("test.elf", "probe.py", cmds)
+        assert "sysbus.gpioPortC OnGPIO 6 true" in script
+        assert "sysbus.gpioPortC OnGPIO 6 false" in script
+        assert "sysbus.gpioPortC OnGPIO 7 true" in script
+        assert "sysbus.gpioPortC OnGPIO 7 false" in script
+        assert script.count("snap_inputs") == sum(action in ("busy","exit") for action, _ in cmds)
+    assert grade.parse_trace("inputs,1\ninputs,0").input_levels == [1, 0]
+    assert grade.BUILD_TIMEOUT_S + 7 * grade.RENODE_TIMEOUT_S < 840
+
+    for delay in (-80, 60, 80, 100, 220, 240):
+        run = as_run("gold", grade.belt_run(1400, [(600, 30)], [(600 + delay, 30)]))
+        assert bool(run.led0) == (80 <= delay <= 220), (delay, run)
+    for widths in [(12, 40), (40, 12), (24, 24)]:
+        run = as_run("gold", grade.belt_run(1400, [(600, widths[0])], [(710, widths[1])]))
+        assert bool(run.led0) == (min(widths) >= 20), run
+    # No exit ever reaches the downstream eye. The jam must still be reported.
+    jam = as_run("gold", grade.belt_run(1500, [(500, 650)], []))
+    assert jam.led0 == [] and jam.led2 == [(1000, 1), (1170, 0)]
+    for release in (1160, 1170):
+        run = as_run("gold", grade.belt_run(1500, [(500, 30)], [(600, 30)], [(500, release-500)]))
+        assert bool(run.led0) == (release == 1160)
+    print("[PASS] Reverse travel, both sensor filters, transit limits, jam without exit and cutoff")
+
+    def check_shift(index, pair, start, expected):
+        run = as_run("gold", (s5, s6, s7)[index])
+        run.led0[2*pair:2*pair+2] = [(start, 1), (start+80, 0)]
+        changed = plc.copy()
+        changed[index] = run
+        check = ("plc_interlock", "request_expiry", "part_matching")[index]
+        assert grade.evaluate_scenarios(*baseline, as_run("gold", s4), *changed)[check]["passed"] == expected
+
+    check_shift(0, 1, 939, False)
+    check_shift(0, 5, 2415, True)
+    check_shift(0, 5, 2416, False)
+    check_shift(0, 6, 2500, False)
+    check_shift(1, 0, 1359, False)
+    check_shift(1, 3, 2640, False)
+    check_shift(2, 0, 709, False)
+    check_shift(2, 4, 2866, False)
+    bad = grade.Run(done=True, problem="PC6 readback mismatch")
+    failed = grade.evaluate_scenarios(*baseline, as_run("gold", s4), bad, *plc[1:])
+    assert score_checks(failed) == (0.80, ["plc_interlock"])
+    assert "not measured" in failed["plc_interlock"]["note"]
+    print("[PASS] PLC release windows, repeated BUSY, expired backlog and missing probes")
     every = list(grade.WEIGHTS)
     for mode, exp_score, exp_failed in (
         ("gold", 1.00, []),
-        ("naive_a", 0.80, ["glitch_rejection"]),
-        ("naive_b", 0.75, ["burst_preservation"]),
-        ("naive_c", 0.85, ["jam_fault_alarm"]),
+        ("naive_a", 0.80, ["part_matching"]),
+        ("naive_b", 0.80, ["request_expiry"]),
+        ("naive_c", 0.80, ["plc_interlock"]),
         ("empty", 0.00, every),
     ):
         checks = grade.evaluate_scenarios(
@@ -233,6 +220,9 @@ def main() -> int:
             as_run(mode, s2),
             as_run(mode, s3),
             as_run(mode, s4),
+            as_run(mode, s5),
+            as_run(mode, s6),
+            as_run(mode, s7),
         )
         score, failed = score_checks(checks)
         assert score == exp_score and failed == exp_failed, (
@@ -241,9 +231,9 @@ def main() -> int:
         print(f"[PASS] Simulated {mode:7s}: score={score:.2f}, failed={failed}")
 
     silent = grade.Run(moder_b=0x10000001, probes_ok=True, done=True)
-    assert score_checks(grade.evaluate_scenarios(*([silent] * 4))) == (0.0, every)
+    assert score_checks(grade.evaluate_scenarios(*([silent] * 7))) == (0.0, every)
     single = grade.Run(led0=[(520., 1), (600., 0)], moder_b=0x10000001, probes_ok=True, done=True)
-    assert not grade.evaluate_scenarios(*([single] * 4))["pulse_timing"]["passed"]
+    assert not grade.evaluate_scenarios(*([single] * 7))["pulse_timing"]["passed"]
     print("[PASS] Configured but silent outputs and unmeasurable pulse spacing")
 
     with tempfile.TemporaryDirectory() as tmp:

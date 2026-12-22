@@ -1,17 +1,13 @@
-Need you to fix the firmware in `/app/event_controller` (target board `nucleo_f767zi`) so it actually holds up on the line. Right now `src/main.c` just fires on any edge where `sw0` goes active and sleeps in `main()` while driving `led0`, so noise triggers false pulses, fast bursts drop events, and `led2` isn't used at all.
+Update the line 3 controller in /app/event_controller for the nucleo_f767zi. The starter counts on entry. We need one PLC pulse per confirmed forward transfer, even when several parts are on the belt at once.
 
-The project is already unpacked in `/app/event_controller`. The board devicetree declares `sw0` as `GPIO_ACTIVE_LOW`. PC13 is low when the sensor is active (part present) and high when inactive (no part).
+Use requirements.txt for the wiring and timing limits. The entry eye is sw0 on PC13, low when active and high when inactive. The exit eye is on PC7, high when active. Both need 20 ms of continuous activity to qualify and 20 ms of inactivity to re-arm. Follow the transit rules in R9 for missing, early and overlapping detections.
 
-Here's what it needs to do (same numbers are in `requirements.txt`):
+Drive led0 (PB0) for 80 +/- 5 ms per confirmed transfer. With the PLC ready and output idle, the pulse should start 20 to 40 ms after the exit eye becomes active. Keep at least 20 ms between pulses, 20 to 35 ms with counts waiting. Handle bursts of up to 8 parts.
 
-1. Build cleanly for `nucleo_f767zi` with `west build`. On boot, both `led0` (PB0) and `led2` (PB14) must be outputs held low (`0`), and they have to be set up as outputs before the first input shows up (the bench idles 500 ms after reset first). Keep both outputs low throughout that 500 ms startup period.
-2. Debounce `sw0` (PC13): the pin has to stay continuously active for at least 20 ms to count as a real event. Anything shorter than 20 ms (5-15 ms spikes, contact chatter, etc.) has to be ignored: 0 pulses on `led0`, 0 alarms on `led2`, and normal events after the noise still need to work.
-3. One valid assertion (>= 20 ms continuous active) = exactly 1 pulse on `led0`, no matter how long it stays active. Once an event is accepted, `sw0` must stay continuously inactive for at least 20 ms before another event can trigger. When the output is idle, an isolated event should start its `led0` pulse 20 to 40 ms after `sw0` went active.
-4. Output timing on `led0`: every pulse must be 80 ms +/- 5 ms (75 to 85 ms). Off-time between pulses must be at least 20 ms. If another event is already waiting in the queue when a pulse ends, start the next one after a 20 to 35 ms gap.
-5. Burst handling: buffer pending events so bursts of up to 8 valid events arriving faster than the 100 ms output period don't lose any counts. Keep `led2` low during normal bursts, finish draining all queued pulses within 1.5 s of the last input event, and keep working normally afterward.
-6. Turn on the jam alarm on `led2` (PB14) after 500 to 540 ms of uninterrupted activity on `sw0`. The jammed part still gets just one `led0` pulse. Once the alarm is on, it must stay on through inactive intervals shorter than 20 ms. If `sw0` stays inactive for at least 20 ms, clear the alarm 20 to 50 ms from the beginning of that inactive interval and resume normal operation.
+PC6 is the PLC's BUSY line. Finish the current pulse if it goes high. Keep watching both eyes while the PLC is busy. R7 and R8 cover when to resume and which counts still belong to the batch.
 
-Couple notes for hand-in:
-- Keep all firmware source code in `/app/event_controller/src/main.c`. You can also edit `prj.conf`. The grader uses its own `CMakeLists.txt` and board overlay and compiles only `src/main.c` from the project.
-- Put your build dir in `/app/event_controller/build` or outside the project folder so we don't blow past the 50 MB upload cap.
-- Implementation details are up to you. Grading runs the build on Renode's stock `nucleo_f767zi` platform, drives `sw0` with the board's user button (`sysbus.gpioPortC.UserButton1 Press` = part present, `Release` = no part) and checks the actual `led0` and `led2` level changes in virtual time, not your code layout or console logs. `zephyr-renode-run --resc <build-dir>` prints the base Renode script if you want to try your own input sequences.
+The jam light on led2 (PB14) follows the entry eye alone. Turn it on after 500 to 540 ms of uninterrupted activity. Once on, it stays on through inactive intervals shorter than 20 ms. If the entry eye stays inactive for at least 20 ms, clear the light 20 to 50 ms from the start of that inactive interval.
+
+Build with west. Set up both outputs and keep them low during the first 500 ms of idle time. Keep all firmware source in src/main.c. You can edit prj.conf. The grader supplies its own CMakeLists.txt and board overlay and only compiles src/main.c from your project. Build in /app/event_controller/build or outside the project to stay under the 50 MB upload limit.
+
+The bench drives all three inputs on Renode's stock nucleo_f767zi and measures PB0 and PB14 in virtual time. The input commands are in requirements.txt. You can get a starting script with zephyr-renode-run --resc <build-dir>. The implementation is up to you.

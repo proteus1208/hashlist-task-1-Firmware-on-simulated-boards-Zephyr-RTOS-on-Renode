@@ -1,10 +1,22 @@
-# Verification Report
+# PLC interlock revision
 
-These results predate the engineer setup and the pre-alarm interruption test. Re-run Verify for the revised task.
+The host test in Work/dev/test_grader_local.py compiles each generated C timer callback using GCC. It substitutes GPIO and advances a simulated clock. This exercises the callback and scoring logic. It does not exercise Zephyr startup, scheduling, pin muxing or Renode.
+
+| Reference | Host score | Failed check |
+|---|---:|---|
+| gold | 1.00 | none |
+| naive_a | 0.80 | part_matching |
+| naive_b | 0.80 | request_expiry |
+| naive_c | 0.80 | plc_interlock |
+| empty | 0.00 | all nine |
+
+With simulated GPIO, the matching scenario produced pulses at 710, 846, 1220, 1790, 2850 and 3180 ms. The unmatched entry held from 3500 to 4150 ms causes an alarm from 4000 to 4170 ms without a count. The interlock scenario produced pulses at 620, 940, 1042, 1940, 2280, 2400 and 2590 ms. The deadline scenario produced pulses at 1360, 1462, 1564 and 2840 ms. These are example times. The verifier accepts timing windows.
+
+Run Verify in the locked image to check actual Zephyr timing and PC6/PC7 readback. The 240 s build limit and seven 80 s simulation limits total 800 s within the 840 s report timeout and 900 s sandbox limit. Neither the runtime nor the model reward distribution has been measured for this revision.
 
 ## Local empty-answer regression
 
-The current report.py and grade.py returned 0.00 with all six checks failed for a missing project, the unchanged starter ZIP extracted into the project, an artifact with every file emptied, and whitespace-only firmware. Simulated traces confirmed that initialized but silent pins fail build_and_init and single pulses without measurable spacing fail pulse_timing. The 0.25 starter result below belongs to the previous grader.
+The current report.py and grade.py returned 0.00 with all nine checks failed for a missing project, the unchanged starter ZIP extracted into the project, an artifact with every file emptied, and whitespace-only firmware. Simulated traces confirmed that initialized but silent pins fail build_and_init and single pulses without measurable spacing fail pulse_timing. The 0.25 starter result below belongs to the previous grader.
 
 ## 1. Historical Renode run in the locked grader image
 Image: `ghcr.io/talentrator/dop-docker-images/zephyr-renode:v4.4.2@sha256:33c8bd54...`
@@ -27,12 +39,9 @@ Gold graded twice: identical results.
 - `zephyr-renode-run <dir> --resc` exits 2 (options must come first), and the base script it prints ends with `emulation RunFor "5"`, which the old grader kept, so every scenario would have been shifted 5 s.
 - `build_and_init` passed on an empty trace, so an empty answer scored 0.10.
 
-## 3. How grade.py works now
+## 3. Historical grader implementation
 - Writes its own `.resc`: stock `platforms/boards/nucleo_f767zi.repl`, the built ELF, then a probe `.py` loaded with `include`.
 - The probe hooks the board's own `GreenLED` (PB0, led0) and `RedLED` (PB14, led2) `StateChanged` events and logs each change with its virtual time.
 - sw0 is driven with `sysbus.gpioPortC.UserButton1 Press/Release`. That button is `invert: true` in Renode and sw0 is `GPIO_ACTIVE_LOW` in the Zephyr 4.4.2 board devicetree, so Press = sw0 active. The docs now say sw0 is active-low.
 - `build_and_init` needs positive evidence: GPIOB MODER read at 500 ms shows PB0 and PB14 in an output mode, and no led0/led2 activity before 500 ms.
 - Each scenario writes a `done` marker; a scenario that does not finish fails the checks built on it with a "not measured" note. Renode is killed (whole process group) after 90 s wall clock.
-
-## 4. Local simulator suite (`Work/dev/test_grader_local.py`)
-Passes inside the image: report.py matches the grader kit, zip valid, all four references emit C, simulated scores gold 1.00 / naive_a 0.80 / naive_b 0.75 / naive_c 0.85 / empty 0.00, missing-file contract gives `no_answer_file`.

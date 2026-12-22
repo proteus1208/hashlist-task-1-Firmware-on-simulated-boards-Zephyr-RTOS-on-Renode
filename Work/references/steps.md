@@ -1,34 +1,27 @@
-Keep sampling sw0 while the PLC pulse is running so we can count the next part even if led0 is still on.
+Count a part when it reaches the exit, but use its entry time to decide whether the PLC can still take the count.
 
-1. Set up led0 (PB0) and led2 (PB14) as outputs and drive both low. They should stay low for the first 500 ms while the sensor is inactive.
+1. Set PB0 and PB14 low. Read A through sw0, B on PC7 and BUSY on PC6. Check each eye every 2 ms. Eleven samples span 20 ms, including the first sample. Each eye has its own 20 ms re-arm time.
 
-2. Read sw0 (PC13) every 2 ms. It takes 11 active samples in a row to cover 20 ms because the first sample is at time zero. Depending on when the part arrives, we pick it up after 20 to 22 ms.
+2. Keep the entry times in belt order. A part can be removed between the eyes, or the belt can jog backwards. At B, drop entries older than 220 ms. If the oldest remaining entry is less than 80 ms old, leave it for the next B. Otherwise move it to the PLC queue.
 
-3. Give the semaphore once per part. I used a limit of 32 so there's room for the 8-part burst. The main thread takes one count at a time, drives led0 high for 80 ms and waits another 20 ms with led0 low. The timer keeps checking the sensor during both waits.
+3. Two entries at 2100 and 2170 ms could both explain the exit at 2290 ms. The first one has priority. When the PLC is ready at 2850 ms that count is already too old. Picking the newer entry instead would add a count to the next batch.
 
-4. Keep counting active samples after the part qualifies. Turn on led2 at 251 consecutive samples, which covers 500 ms. Until then, reset the active count on every inactive sample.
+4. A pause in the PLC doesn't stop the belt. In the cutoff test, the part from 550 ms expires during BUSY. At 1360 ms the one from 690 ms can still go. The one from 736 ms expires at 1436 ms, before the next slot. The ones from 940 and 1000 ms still fit. Check age at each start.
 
-5. Wait for 11 consecutive inactive samples before counting another part. If the alarm is on, clear it at the same time.
+5. Finish any pulse that's underway. The 40 ms PLC recovery and the gap after a pulse can overlap. The reference holds led0 high for 80 ms and leaves 22 ms between queued pulses when the PLC stays ready.
 
-The case that's easy to miss is a 10 ms interruption. It's too short to count a new part, but it breaks the 500 ms of continuous activity needed for a jam.
+6. A 10 ms interruption at A breaks the jam wait but doesn't re-arm the eye or clear an existing alarm. After 300 ms active and 10 ms inactive, A becomes active again at 810 ms. Expect led2 at 1310 to 1350 ms. The next 10 ms interruption leaves it on. The final release at 1610 ms puts the clear window at 1630 to 1660 ms. An entry jam without an exit still needs an alarm.
 
-On the bench, sw0 goes active at 500 ms, inactive at 800 ms and active again at 810 ms. If we keep the first 300 ms on the clock, led2 comes on at 1010 ms. That's 300 ms early. It should come on between 1310 and 1350 ms. There should only be one led0 pulse for that part.
+Expected scores for Zephyr 4.4.2 on Renode 1.17
 
-After 650 ms of continuous activity, we repeat the 10 ms interruption at 1460 ms. The alarm is on by then and should stay on. At 1610 ms the sensor goes inactive for 300 ms. Count the 20 to 50 ms clear window from 1610 ms, so led2 should go off between 1630 and 1660 ms. The next part should give us one more pulse.
+R1  build_and_init       0.05  Build, 500 ms idle low and a working pulse output.
+R2  glitch_rejection     0.05  Ignore short assertions on either eye and recover.
+R3  isolated_event       0.05  One pulse per match, 20 to 40 ms from B when idle.
+R4  pulse_timing         0.05  Pulse width 80 +/- 5 ms, gap at least 20 ms and at most 35 ms with work queued and PLC ready.
+R5  burst_preservation   0.10  All 8 parts through at 30 ms active and 30 ms inactive. Finish within 1.5 s and recover.
+R6  jam_fault_alarm      0.10  Alarm after 500 to 540 ms continuously active, clear 20 to 50 ms after sustained inactivity begins.
+R7  plc_interlock        0.20  Handle repeated BUSY and jam monitoring. naive_c cuts short the current pulse and scores 0.80.
+R8  request_expiry       0.20  Skip stale counts during drain. naive_b checks age only at PLC release and scores 0.80.
+R9  part_matching        0.20  Match once in belt order and ignore unmatched exits. naive_a accepts an exit too early and scores 0.80.
 
-Expected scores with verifier/grade.py on Zephyr 4.4.2 and Renode 1.17
-
-
-R1  build_and_init       0.10  Build, check both outputs during the 500 ms idle period and see a complete led0 pulse afterward.
-
-R2  glitch_rejection     0.20  Ignore activity shorter than 20 ms and count the next valid part. naive_a waits 20 ms without checking whether the input stayed active. It scores 0.80.
-
-R3  isolated_event       0.15  One pulse per part, starting 20 to 40 ms after activation when the output is idle. Re-arm after 20 ms continuously inactive.
-
-R4  pulse_timing         0.15  Measure at least one pair of pulses. Width is 80 +/- 5 ms. The gap is at least 20 ms, or 20 to 35 ms if another part is queued.
-
-R5  burst_preservation   0.25  Count all 8 parts at 30 ms active and 30 ms inactive each. Finish within 1.5 s of the last input, keep led2 off and count the next part. naive_b can hold only one pending event and scores 0.75.
-
-R6  jam_fault_alarm      0.15  Alarm after 500 to 540 ms continuously active. Once on, it stays on through gaps shorter than 20 ms and clears 20 to 50 ms from the start of sustained inactivity. naive_c counts parts but never raises the alarm. It scores 0.85.
-
-Each example misses only the check listed against it. None of the examples targets R1, R3 or R4 on its own. gold.py should score 1.00 and an empty answer should score 0.00.
+Each example misses just the check listed next to it. There are no separate examples for R1 through R6. Gold should score 1.00 and an empty answer 0.00.
