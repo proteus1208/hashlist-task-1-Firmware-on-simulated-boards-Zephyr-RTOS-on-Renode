@@ -11,6 +11,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 WORK = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WORK / "verifier"))
@@ -94,7 +95,40 @@ def score_checks(checks: dict[str, dict]) -> tuple[float, list[str]]:
     return round(earned_w / total_w, 4), failed
 
 
+def test_offline_platform():
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, RENODE_ROOT=tmp):
+        root = Path(tmp)
+        cpu = root / "platforms/cpus/stm32f777.repl"
+        board = root / "platforms/boards/nucleo_f767zi.repl"
+        cpu.parent.mkdir(parents=True)
+        board.parent.mkdir(parents=True)
+        wiring = 'using "platforms/cpus/stm32f777.repl"\nGreenLED: Miscellaneous.LED @ gpioPortB 0\n'
+        board.write_text(wiring)
+        model = "cpu:\n    init:\n        KeepThisCommand\n"
+        remote = ("sysbus:\n    init:\n        ApplySVD "
+                  "@https://dl.antmicro.com/projects/renode/svd/STM32F7x6.svd.gz")
+        for suffix in (remote, remote + "\n", ""):
+            cpu.write_text(model + suffix)
+            result = grade.prepare_offline_platform(root)
+            local_cpu = root / "offline-stm32f777.repl"
+            assert local_cpu.read_text() == model
+            assert result.read_text() == wiring.replace("platforms/cpus/stm32f777.repl",
+                                                       local_cpu.resolve().as_posix())
+            assert cpu.read_text() == model + suffix and board.read_text() == wiring
+            script = grade.build_resc_script("test.elf", "probe.py", [], result)
+            assert f"machine LoadPlatformDescription @{result.as_posix()}" in script
+        cpu.write_text(model + remote.replace("STM32F7x6", "unknown"))
+        try:
+            grade.prepare_offline_platform(root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unexpected network dependency was accepted")
+    print("[PASS] Offline platform, original files preserved, unexpected remote loads rejected")
+
+
 def main() -> int:
+    test_offline_platform()
     kit_report = (WORK / "environment" / "grader_kit" / "report.py").read_bytes()
     ver_report = (WORK / "verifier" / "report.py").read_bytes()
     assert kit_report == ver_report
@@ -163,7 +197,7 @@ def main() -> int:
 
     assert abs(sum(grade.WEIGHTS.values()) - 1) < 1e-8
     for cmds in (s5, s6, s7):
-        script = grade.build_resc_script("test.elf", "probe.py", cmds)
+        script = grade.build_resc_script("test.elf", "probe.py", cmds, Path("offline.repl"))
         assert "sysbus.gpioPortC OnGPIO 6 true" in script
         assert "sysbus.gpioPortC OnGPIO 6 false" in script
         assert "sysbus.gpioPortC OnGPIO 7 true" in script

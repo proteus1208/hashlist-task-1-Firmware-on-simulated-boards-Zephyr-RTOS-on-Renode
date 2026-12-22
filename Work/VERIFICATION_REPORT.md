@@ -1,5 +1,7 @@
 # PLC interlock revision
 
+The hosted Verify log showed all seven scenarios timing out during Renode's STM32F7x6.svd.gz download. The grader now loads temporary copies of the installed Nucleo board and STM32F777 CPU descriptions, omitting the remote ApplySVD block. The offline preparation and all seven generated scripts were checked against the published Renode 1.17.0 files. The installed files remain untouched. The revised scripts still need a run inside Hashlist.
+
 The host test in Work/dev/test_grader_local.py compiles each generated C timer callback using GCC. It substitutes GPIO and advances a simulated clock. This exercises the callback and scoring logic. It does not exercise Zephyr startup, scheduling, pin muxing or Renode.
 
 | Reference | Host score | Failed checks |

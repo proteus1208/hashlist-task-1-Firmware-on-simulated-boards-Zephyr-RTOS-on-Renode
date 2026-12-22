@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,7 +27,6 @@ from pathlib import Path
 TESTS_DIR = Path(__file__).resolve().parent
 BOARD = "nucleo_f767zi"
 PROJECT_NAME = "event_controller"
-RENODE_PLATFORM = "@platforms/boards/nucleo_f767zi.repl"
 
 BUILD_TIMEOUT_S = 240
 RENODE_TIMEOUT_S = 80
@@ -173,7 +173,43 @@ def build_probe_py(trace_path: str) -> str:
     return f"TRACE_PATH = {trace_path!r}\nGPIOB_MODER = {GPIOB_MODER}\n" + PROBE_PY
 
 
-def build_resc_script(elf_path: str, probe_py_path: str, commands: list[tuple[str, int]]) -> str:
+def prepare_offline_platform(work_dir: Path) -> Path:
+    """Keep the installed board wiring and peripheral models, without the online SVD."""
+    roots = [Path(os.environ.get("RENODE_ROOT", "/opt/renode")), Path("/opt/renode"),
+             Path("/usr/share/renode")]
+    binary = shutil.which("renode")
+    if binary:
+        roots.append(Path(binary).resolve().parent)
+    for root in roots:
+        board = root / "platforms/boards/nucleo_f767zi.repl"
+        cpu = root / "platforms/cpus/stm32f777.repl"
+        if board.is_file() and cpu.is_file():
+            break
+    else:
+        raise FileNotFoundError(f"Missing Renode board or CPU description under {roots}")
+
+    # Renode 1.17 puts this in a standalone sysbus init block. Removing
+    # only the ApplySVD line would leave an invalid empty init block.
+    model = cpu.read_text(encoding="utf-8-sig")
+    model = re.sub(
+        r"(?m)^sysbus:[ \t]*\n[ \t]+init:[ \t]*\n[ \t]+ApplySVD[ \t]+"
+        r"@https?://[^\s]+/STM32F7x6\.svd\.gz[ \t]*(?:\n|$)",
+        "", model,
+    )
+    wiring = board.read_text(encoding="utf-8-sig")
+    include = 'using "platforms/cpus/stm32f777.repl"'
+    if wiring.count(include) != 1 or re.search(r"@https?://", model + wiring):
+        raise ValueError("Unexpected Nucleo platform layout or unresolved network dependency")
+    local_cpu = work_dir / "offline-stm32f777.repl"
+    local_cpu.write_text(model, encoding="utf-8")
+    local_board = work_dir / "offline-nucleo_f767zi.repl"
+    wiring = wiring.replace(include, f'using "{local_cpu.resolve().as_posix()}"')
+    local_board.write_text(wiring, encoding="utf-8")
+    return local_board.resolve()
+
+
+def build_resc_script(elf_path: str, probe_py_path: str, commands: list[tuple[str, int]],
+                      platform: Path) -> str:
     """Renode script: the stock nucleo_f767zi platform, the firmware, the probes, the scenario.
 
     sw0 is driven with the board's user button (sysbus.gpioPortC.UserButton1): Press
@@ -181,7 +217,7 @@ def build_resc_script(elf_path: str, probe_py_path: str, commands: list[tuple[st
     """
     lines = [
         'mach create "unit"',
-        f"machine LoadPlatformDescription {RENODE_PLATFORM}",
+        f"machine LoadPlatformDescription @{platform.as_posix()}",
         f"sysbus LoadELF @{elf_path}",
         f"include @{probe_py_path}",
         "emulation SetAdvanceImmediately true",
@@ -579,13 +615,14 @@ def _run_renode_scenario(
     commands: list[tuple[str, int]],
     work_dir: Path,
     name: str,
+    platform: Path,
 ) -> Run:
     trace_path = work_dir / f"{name}_trace.csv"
     trace_path.write_text("", encoding="utf-8")
     probe_path = work_dir / f"{name}_probe.py"
     probe_path.write_text(build_probe_py(str(trace_path)), encoding="utf-8")
     resc_path = work_dir / f"{name}.resc"
-    resc_path.write_text(build_resc_script(str(elf_path), str(probe_path), commands), encoding="utf-8")
+    resc_path.write_text(build_resc_script(str(elf_path), str(probe_path), commands, platform), encoding="utf-8")
     log_path = work_dir / f"{name}_renode.log"
 
     renode_bin = shutil.which("renode") or "/opt/renode/renode"
@@ -713,6 +750,12 @@ def main() -> int:
             _write_result(out_path, _fail_all(f"west build produced no {elf_path}"), "build_failed")
             return 0
 
+        try:
+            platform = prepare_offline_platform(tmp_path)
+        except (OSError, ValueError) as exc:
+            _write_result(out_path, _fail_all(f"Offline platform setup failed: {exc}"), "not_measured")
+            return 0
+
         runs: dict[str, Run] = {}
         for name, scen in (
             ("s1", scenario_startup_and_glitches()),
@@ -723,7 +766,7 @@ def main() -> int:
             ("s6", scenario_request_expiry()),
             ("s7", scenario_matching()),
         ):
-            run = _run_renode_scenario(elf_path, scen, tmp_path, name)
+            run = _run_renode_scenario(elf_path, scen, tmp_path, name, platform)
             runs[name] = run
             moder = "n/a" if run.moder_b is None else f"0x{run.moder_b:08x}"
             print(
