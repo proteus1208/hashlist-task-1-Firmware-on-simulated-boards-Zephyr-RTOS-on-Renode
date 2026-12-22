@@ -47,8 +47,8 @@ echo "Agent and handout checks passed"
 - **Reference solution (`references/gold.py`):** Upload `Work/references/gold.py`
 - **Common mistakes:**
   - `naive_a`: Upload `Work/references/naive_a.py` (expected: `0.80`, fails only `part_matching`)
-  - `naive_b`: Upload `Work/references/naive_b.py` (expected: `0.80`, fails only `request_expiry`)
-  - `naive_c`: Upload `Work/references/naive_c.py` (expected: `0.80`, fails only `plc_interlock`)
+  - `naive_b`: Upload `Work/references/naive_b.py` (expected: `0.60`, fails `request_expiry` and `part_matching`)
+  - `naive_c`: Upload `Work/references/naive_c.py` (expected: `0.40`, fails `plc_interlock`, `request_expiry` and `part_matching`)
 - **Notes (`references/steps.md`):** Upload `Work/references/steps.md`
 
 ## Step 4 — Verifier (`verifier/` — flat filenames, no subfolders)
@@ -60,7 +60,7 @@ Upload all four files into `verifier/` (replace any older copies, especially `gr
 
 Do not upload `verifier/__pycache__/` or `verifier/grade.zip` (the zip is just a bundle of the same four files).
 
-For an existing task, replace the context, prompt, requirements, gold, naive_a, naive_b, naive_c, steps and grade.py together. The starter ZIP, setup hook, bench logs, pristine files and grader kit report are unchanged.
+If your draft already has both photoeyes and nine checks, replace naive_b.py, naive_c.py, steps.md and grade.py. Update the common mistake selections below. For an older draft, also replace the context, prompt, requirements, gold and naive_a. The starter ZIP, setup hook, bench logs, pristine files and grader kit report are unchanged.
 
 If the builder asks for [scored steps](https://dop.hashlist.com/docs/writing-tasks/golden-set.html), use these nine check names and the equivalent 20-point split.
 
@@ -73,15 +73,15 @@ If the builder asks for [scored steps](https://dop.hashlist.com/docs/writing-tas
 | burst_preservation | 2 | |
 | jam_fault_alarm | 2 | |
 | plc_interlock | 4 | naive_c |
-| request_expiry | 4 | naive_b |
-| part_matching | 4 | naive_a |
+| request_expiry | 4 | naive_b, naive_c |
+| part_matching | 4 | naive_a, naive_b, naive_c |
 
 ## Step 5 — Click **Verify** & Submit
 1. Click **Verify** in Hashlist.
 2. Confirm `SOUND`:
    - `gold.py` = **1.00**
    - `naive_a.py` = **0.80** (`part_matching` failed)
-   - `naive_b.py` = **0.80** (`request_expiry` failed)
-   - `naive_c.py` = **0.80** (`plc_interlock` failed)
+   - `naive_b.py` = **0.60** (`request_expiry` and `part_matching` failed)
+   - `naive_c.py` = **0.40** (`plc_interlock`, `request_expiry` and `part_matching` failed)
    - Empty answer = **0.00**
 3. Check the current acceptance criteria on the live brief. Once the runtime user and setup are confirmed, press **Run** to resubmit. [Review and acceptance](https://dop.hashlist.com/docs/writing-tasks/review.html) explains the later model runs and reviewer checks.

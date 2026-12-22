@@ -32,7 +32,6 @@ static unsigned first, nflight;
 static bool alarm, pulse;
 static int ready_ms;
 static int remaining;
-static bool just_ready;
 
 static bool qualify(struct eye *eye, int active)
 {
@@ -80,7 +79,7 @@ static void track_parts(uint32_t now)
 	}
 	if (left && nflight && edge - in_flight[first] >= 80) {
 		if (count < CAPACITY) {
-			pending[(head + count) % CAPACITY] = in_flight[first];
+			pending[(head + count) % CAPACITY] = edge;
 			count++;
 		}
 		first = (first + 1) % CAPACITY;
@@ -101,14 +100,6 @@ static void tick_cb(struct k_timer *timer)
 	else if (ready_ms < READY_MS + SAMPLE_MS)
 		ready_ms += SAMPLE_MS;
 
-	if (ready_ms == READY_MS + SAMPLE_MS && !just_ready) {
-		while (count && now - pending[head] > MAX_AGE_MS) {
-			head = (head + 1) % CAPACITY;
-			count--;
-		}
-	}
-	just_ready = ready_ms >= READY_MS + SAMPLE_MS;
-
 	if (remaining > 0) {
 		remaining -= SAMPLE_MS;
 		if (remaining > 0)
@@ -124,12 +115,17 @@ static void tick_cb(struct k_timer *timer)
 	if (ready_ms < READY_MS + SAMPLE_MS)
 		return;
 
-	if (count) {
+	/* A request can expire while an earlier pulse is on the wire. */
+	while (count) {
+		uint32_t age = now - pending[head];
 		head = (head + 1) % CAPACITY;
 		count--;
+		if (age > MAX_AGE_MS)
+			continue;
 		gpio_pin_set_dt(&pulse_out, 1);
 		pulse = true;
 		remaining = 80;
+		break;
 	}
 }
 

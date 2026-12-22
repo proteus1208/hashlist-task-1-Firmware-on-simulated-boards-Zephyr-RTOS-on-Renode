@@ -9,5 +9,5 @@
 | burst_preservation | 2 | |
 | jam_fault_alarm | 2 | |
 | plc_interlock | 4 | naive_c |
-| request_expiry | 4 | naive_b |
-| part_matching | 4 | naive_a |
+| request_expiry | 4 | naive_b, naive_c |
+| part_matching | 4 | naive_a, naive_b, naive_c |

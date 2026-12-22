@@ -95,13 +95,13 @@ static void tick_cb(struct k_timer *timer)
 	track_parts(now);
 	int busy = gpio_pin_get_raw(plc, 6);
 
-	if (busy != 0)
+	if (busy != 0) {
+		/* Start the next PLC batch with a clean queue. */
+		head = count = 0;
 		ready_ms = 0;
-	else if (ready_ms < READY_MS + SAMPLE_MS)
+	} else if (ready_ms < READY_MS + SAMPLE_MS)
 		ready_ms += SAMPLE_MS;
 
-	if (busy && pulse)
-		remaining = 0;
 	if (remaining > 0) {
 		remaining -= SAMPLE_MS;
 		if (remaining > 0)

@@ -272,9 +272,12 @@ def scenario_plc_interlock():
 
 
 def scenario_request_expiry():
-    entries = [(t, 24) for t in (550, 690, 736, 940, 1000, 1800, 2700)]
-    return belt_run(3100, entries, [(t + 120, 24) for t, _ in entries],
-                    [(500, 820), (1750, 850)])
+    # The last burst spans two PLC stops. The final exit qualifies
+    # during the second stop, and two older counts expire before recovery.
+    starts = (550, 690, 736, 940, 1000, 1800, 2700, 3100, 3170, 3230, 3470, 3570)
+    entries = [(t, 24) for t in starts]
+    return belt_run(4260, entries, [(t + 120, 24) for t in starts],
+                    [(500, 820), (1750, 850), (3050, 560), (3700, 170), (3898, 12)])
 
 
 def scenario_matching():
@@ -283,7 +286,7 @@ def scenario_matching():
     return belt_run(4400,
         [(540, 30), (620, 30), (1060, 30), (1400, 30), (1590, 30),
          (2100, 30), (2170, 30), (2610, 30), (3000, 30), (3060, 30), (3500, 650)],
-        [(500, 26), (690, 30), (825, 30), (1100, 30), (1200, 35),
+        [(500, 26), (690, 30), (825, 30), (1100, 65), (1200, 35),
          (1650, 30), (1770, 30), (2290, 30), (2750, 30),
          (3160, 30), (3200, 35)],
         [(2050, 760)])
@@ -513,10 +516,14 @@ def evaluate_scenarios(s1: Run, s2: Run, s3: Run, s4: Run, s5: Run, s6: Run, s7:
     # start, but the 736 ms one expires before the next possible slot.
     # An integer is a BUSY release time with an overlapping pulse gap.
     interlock = [(620, 640), (940, 955), None, (1940, 1955), (2280, 2300), 2360, (2590, 2605)]
+    # First release at 3610 allows one pulse. A 28 ms low interval
+    # is too short to resume. At 3950 only the final two counts survive.
+    expiry = [(1360, 1375), None, None, (2840, 2860),
+              (3650, 3665), (3950, 3965), None]
     for name, reason, success in (
         ("plc_interlock", check_plc(s5, interlock, jam=(1350, 1960)),
          "Finished the current pulse, held the queue through BUSY and detected the jam."),
-        ("request_expiry", check_plc(s6, [(1360, 1375), None, None, (2840, 2860)]),
+        ("request_expiry", check_plc(s6, expiry),
          "Skipped stale requests at release and during drain, then recovered."),
         ("part_matching", check_plc(s7, [(710, 730), (845, 865), (1220, 1240),
                                           (1790, 1810), (2850, 2865), (3180, 3200)], jam=(3500, 4150)),

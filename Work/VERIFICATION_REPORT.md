@@ -2,15 +2,15 @@
 
 The host test in Work/dev/test_grader_local.py compiles each generated C timer callback using GCC. It substitutes GPIO and advances a simulated clock. This exercises the callback and scoring logic. It does not exercise Zephyr startup, scheduling, pin muxing or Renode.
 
-| Reference | Host score | Failed check |
+| Reference | Host score | Failed checks |
 |---|---:|---|
 | gold | 1.00 | none |
 | naive_a | 0.80 | part_matching |
-| naive_b | 0.80 | request_expiry |
-| naive_c | 0.80 | plc_interlock |
+| naive_b | 0.60 | request_expiry, part_matching |
+| naive_c | 0.40 | plc_interlock, request_expiry, part_matching |
 | empty | 0.00 | all nine |
 
-With simulated GPIO, the matching scenario produced pulses at 710, 846, 1220, 1790, 2850 and 3180 ms. The unmatched entry held from 3500 to 4150 ms causes an alarm from 4000 to 4170 ms without a count. The interlock scenario produced pulses at 620, 940, 1042, 1940, 2280, 2400 and 2590 ms. The deadline scenario produced pulses at 1360, 1462, 1564 and 2840 ms. These are example times. The verifier accepts timing windows.
+With simulated GPIO, the matching scenario produced pulses at 710, 846, 1220, 1790, 2850 and 3180 ms. The unmatched entry held from 3500 to 4150 ms causes an alarm from 4000 to 4170 ms without a count. The interlock scenario produced pulses at 620, 940, 1042, 1940, 2280, 2400 and 2590 ms. The deadline scenario produced pulses at 1360, 1462, 1564, 2840, 3650, 3950 and 4052 ms. These are example times. The verifier accepts timing windows.
 
 Run Verify in the locked image to check actual Zephyr timing and PC6/PC7 readback. The 240 s build limit and seven 80 s simulation limits total 800 s within the 840 s report timeout and 900 s sandbox limit. Neither the runtime nor the model reward distribution has been measured for this revision.
 

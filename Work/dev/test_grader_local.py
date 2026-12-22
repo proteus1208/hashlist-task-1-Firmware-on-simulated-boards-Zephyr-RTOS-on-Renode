@@ -200,6 +200,13 @@ def main() -> int:
     check_shift(0, 6, 2500, False)
     check_shift(1, 0, 1359, False)
     check_shift(1, 3, 2640, False)
+    check_shift(1, 4, 3649, False)
+    check_shift(1, 4, 3665, True)
+    check_shift(1, 5, 3910, False)
+    check_shift(1, 5, 3949, False)
+    check_shift(1, 5, 3966, False)
+    check_shift(1, 6, 4050, True)
+    check_shift(1, 6, 4066, False)
     check_shift(2, 0, 709, False)
     check_shift(2, 4, 2866, False)
     bad = grade.Run(done=True, problem="PC6 readback mismatch")
@@ -211,8 +218,8 @@ def main() -> int:
     for mode, exp_score, exp_failed in (
         ("gold", 1.00, []),
         ("naive_a", 0.80, ["part_matching"]),
-        ("naive_b", 0.80, ["request_expiry"]),
-        ("naive_c", 0.80, ["plc_interlock"]),
+        ("naive_b", 0.60, ["request_expiry", "part_matching"]),
+        ("naive_c", 0.40, ["plc_interlock", "request_expiry", "part_matching"]),
         ("empty", 0.00, every),
     ):
         checks = grade.evaluate_scenarios(
